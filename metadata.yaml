@@ -1,0 +1,6 @@
+name: astrbot_plugin_report
+display_name: 消息推送
+desc: 通过 Webhook 接收外部消息推送并转发到 IM 平台
+author: 迁移自 nonebot_plugin_report
+version: v1.0.0
+repo: https://github.com/foreveruand/astrbot_plugin_report
