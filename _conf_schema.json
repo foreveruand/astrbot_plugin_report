@@ -1,0 +1,22 @@
+{
+  "token": {
+    "description": "Authentication token (leave empty to disable authentication)",
+    "type": "string",
+    "default": ""
+  },
+  "route": {
+    "description": "Webhook route path",
+    "type": "string",
+    "default": "report"
+  },
+  "template": {
+    "description": "Message template, supports {title} and {content} variables",
+    "type": "string",
+    "default": "{title}\n{content}"
+  },
+  "default_targets": {
+    "description": "Default target UMO list (format: platform:chat_type:chat_id)",
+    "type": "list",
+    "default": []
+  }
+}
