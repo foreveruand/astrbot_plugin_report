@@ -3,9 +3,11 @@ Webhook handler for astrbot_plugin_report.
 Receives external messages and forwards to configured targets.
 """
 
-from quart import request
+import asyncio
 
-from astrbot.api import logger
+import quart
+
+from astrbot.api import AstrBotConfig, logger
 from astrbot.api.star import Context, Star
 from astrbot.core.message.components import Plain
 from astrbot.core.message.message_event_result import MessageChain
@@ -14,30 +16,55 @@ from .models import Report, Vertex, resolve_data_type
 
 
 class ReportPlugin(Star):
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
+        self.config = config
+        self.server: quart.Quart | None = None
+        self.shutdown_event: asyncio.Event | None = None
 
     async def initialize(self):
-        """Register the webhook API route."""
-        route = self.config.get("route", "report")
-        # Remove leading slash if present (routes are registered without it)
-        if route.startswith("/"):
-            route = route[1:]
+        """Start the independent HTTP server."""
+        # Create Quart server
+        self.server = quart.Quart(__name__)
+        self.shutdown_event = asyncio.Event()
 
-        self.context.register_web_api(
-            route=route,
-            view_handler=self._handle_webhook,
+        # Get configuration
+        port = self.config.get("port", 6199)
+        route = self.config.get("route", "report")
+        # Ensure route starts with /
+        if not route.startswith("/"):
+            route = f"/{route}"
+
+        # Register route
+        self.server.add_url_rule(
+            route,
+            view_func=self._handle_webhook,
             methods=["POST"],
-            desc="Report webhook endpoint for external message push",
         )
-        logger.info(f"ReportPlugin: Registered webhook at /api/plug/{route}")
+
+        # Start server in background
+        asyncio.create_task(
+            self.server.run_task(
+                host="0.0.0.0",
+                port=port,
+                shutdown_trigger=self._shutdown_trigger,
+            )
+        )
+        logger.info(
+            f"ReportPlugin: Started HTTP server on port {port}, webhook at {route}"
+        )
+
+    async def _shutdown_trigger(self):
+        """Wait for shutdown signal."""
+        if self.shutdown_event:
+            await self.shutdown_event.wait()
 
     async def _handle_webhook(self):
         """Handle incoming webhook requests."""
         try:
             # Parse JSON body
             try:
-                raw_body = await request.json
+                raw_body = await quart.request.json
             except Exception as e:
                 logger.warning(f"ReportPlugin: Failed to parse JSON body: {e}")
                 return {"status": "error", "message": "Invalid JSON body"}, 400
@@ -49,7 +76,7 @@ class ReportPlugin(Star):
             logger.info(f"ReportPlugin: Received raw data: {raw_body}")
 
             # Token authentication
-            token_header = request.headers.get("x-vertex-token")
+            token_header = quart.request.headers.get("x-vertex-token")
             token_body = raw_body.get("token")
             provided_token = token_header or token_body
 
@@ -127,5 +154,13 @@ class ReportPlugin(Star):
             return {"status": "error", "message": str(e)}, 500
 
     async def terminate(self):
-        """Called when the plugin is unloaded/disabled."""
+        """Stop the HTTP server when plugin is unloaded/disabled."""
+        logger.info("ReportPlugin: Shutting down HTTP server...")
+        if self.shutdown_event:
+            self.shutdown_event.set()
+        if self.server:
+            try:
+                await self.server.shutdown()
+            except Exception as e:
+                logger.warning(f"ReportPlugin: Error during server shutdown: {e}")
         logger.info("ReportPlugin: Terminated")

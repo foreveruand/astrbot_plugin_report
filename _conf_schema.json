@@ -4,6 +4,11 @@
     "type": "string",
     "default": ""
   },
+  "port": {
+    "description": "HTTP server port",
+    "type": "int",
+    "default": 6199
+  },
   "route": {
     "description": "Webhook route path",
     "type": "string",
