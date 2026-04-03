@@ -181,20 +181,10 @@ class Vertex(BaseModel):
 - 📦 大小：`{size_gb:.2f} GB`
 - 🌐 Tracker：`{tracker_domain}`
 - 📊 分享率：`{ratio:.3f}`
-
+- 📋 规则：`{rule_alias}`
 **时间信息**
 - ⏰ 添加时间：`{added_dt.strftime("%Y-%m-%d %H:%M:%S") if added_dt else "N/A"}`
-- ✅ 完成时间：`{completed_dt.strftime("%Y-%m-%d %H:%M:%S") if completed_dt else "N/A"}`
 - 🕐 做种时长：`{seeding_days}天 {seeding_hours}小时`
-
-**传输统计**
-- ⬆️ 上传量：`{uploaded_gb:.2f} GB`
-- ⬇️ 下载量：`{downloaded_gb:.2f} GB`
-
-**删除信息**
-- 🖥️ 客户端：`{client_alias}`
-- 📋 规则：`{rule_alias}`
-- 🗂️ 删除文件：`{"是" if delete_file else "否"}`
 """
         return content
 
