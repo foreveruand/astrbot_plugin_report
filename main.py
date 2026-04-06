@@ -22,6 +22,20 @@ class ReportPlugin(Star):
         self.server: quart.Quart | None = None
         self.shutdown_event: asyncio.Event | None = None
 
+    @staticmethod
+    def _summarize_payload_for_log(payload: dict) -> dict:
+        """Hide sensitive fields and truncate long text before logging."""
+        summary = dict(payload)
+
+        if summary.get("token") is not None:
+            summary["token"] = "***"
+
+        content = summary.get("content")
+        if isinstance(content, str) and len(content) > 200:
+            summary["content"] = f"{content[:197]}..."
+
+        return summary
+
     async def initialize(self):
         """Start the independent HTTP server."""
         # Create Quart server
@@ -51,7 +65,7 @@ class ReportPlugin(Star):
             )
         )
         logger.info(
-            f"ReportPlugin: Started HTTP server on port {port}, webhook at {route}"
+            f"ReportPlugin: HTTP server started on 0.0.0.0:{port}, webhook route {route}"
         )
 
     async def _shutdown_trigger(self):
@@ -62,18 +76,29 @@ class ReportPlugin(Star):
     async def _handle_webhook(self):
         """Handle incoming webhook requests."""
         try:
+            remote_addr = (
+                quart.request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                or quart.request.remote_addr
+                or "unknown"
+            )
+
             # Parse JSON body
             try:
                 raw_body = await quart.request.json
             except Exception as e:
-                logger.warning(f"ReportPlugin: Failed to parse JSON body: {e}")
+                logger.warning(
+                    f"ReportPlugin: Failed to parse JSON body from {remote_addr}: {e}"
+                )
                 return {"status": "error", "message": "Invalid JSON body"}, 400
 
             if not raw_body:
-                logger.warning("ReportPlugin: Empty request body")
+                logger.warning(f"ReportPlugin: Empty request body from {remote_addr}")
                 return {"status": "error", "message": "Empty request body"}, 400
 
-            logger.info(f"ReportPlugin: Received raw data: {raw_body}")
+            logger.debug(
+                "ReportPlugin: Received webhook payload from "
+                f"{remote_addr}: {self._summarize_payload_for_log(raw_body)}"
+            )
 
             # Token authentication
             token_header = quart.request.headers.get("x-vertex-token")
@@ -84,13 +109,15 @@ class ReportPlugin(Star):
             if configured_token is not None:
                 if provided_token != configured_token:
                     logger.warning(
-                        "ReportPlugin: Authentication failed - invalid token"
+                        f"ReportPlugin: Authentication failed for request from {remote_addr}"
                     )
                     return {"status": "error", "message": "Unauthorized"}, 401
 
             # Resolve data type and parse
             data_type = resolve_data_type(raw_body)
-            logger.info(f"ReportPlugin: Resolved data type: {data_type}")
+            logger.debug(
+                f"ReportPlugin: Resolved payload type '{data_type}' for {remote_addr}"
+            )
 
             if data_type == "vertex":
                 data = Vertex(**raw_body)
@@ -119,8 +146,15 @@ class ReportPlugin(Star):
                 targets.extend(default_targets)
 
             if not targets:
-                logger.warning("ReportPlugin: No targets configured")
+                logger.warning(
+                    f"ReportPlugin: No targets configured for {data_type} payload"
+                )
                 return {"status": "error", "message": "No targets configured"}, 400
+
+            logger.debug(
+                f"ReportPlugin: Dispatching {data_type} message to {len(targets)} "
+                f"target(s): {targets}"
+            )
 
             # Send message to each target
             sent_count = 0
@@ -132,25 +166,35 @@ class ReportPlugin(Star):
                     )
                     if success:
                         sent_count += 1
-                        logger.info(f"ReportPlugin: Message sent to {target}")
+                        logger.debug(
+                            f"ReportPlugin: Message delivered successfully to {target}"
+                        )
                     else:
                         logger.warning(
                             f"ReportPlugin: Failed to send to {target} - platform not found"
                         )
                 except Exception as e:
-                    logger.error(f"ReportPlugin: Error sending to {target}: {e}")
+                    logger.error(
+                        f"ReportPlugin: Error sending message to {target}: {e}"
+                    )
 
             if sent_count == 0:
+                logger.warning(
+                    "ReportPlugin: Failed to deliver message to all configured targets"
+                )
                 return {
                     "status": "error",
                     "message": "Failed to send to any target",
                 }, 500
 
-            logger.info(f"ReportPlugin: Successfully sent to {sent_count} target(s)")
+            logger.info(
+                f"ReportPlugin: Webhook processed successfully, "
+                f"type={data_type}, sent={sent_count}/{len(targets)}"
+            )
             return {"status": "success", "sent_count": sent_count}
 
         except Exception as e:
-            logger.error(f"ReportPlugin: Unexpected error: {e}")
+            logger.error(f"ReportPlugin: Unexpected error while handling webhook: {e}")
             return {"status": "error", "message": str(e)}, 500
 
     async def terminate(self):
@@ -163,4 +207,4 @@ class ReportPlugin(Star):
                 await self.server.shutdown()
             except Exception as e:
                 logger.warning(f"ReportPlugin: Error during server shutdown: {e}")
-        logger.info("ReportPlugin: Terminated")
+        logger.info("ReportPlugin: HTTP server stopped")
